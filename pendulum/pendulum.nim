@@ -1,64 +1,117 @@
-import std / [math, sequtils]
-import numericalnim, ggplotnim, ggplotnim/ggplot_vega, benchy
+echo "Running..."
 
-proc thetaDoubleDot(t: float, alpha: float, epsilon: float, theta: float): float =
-  -alpha * sin(theta) - epsilon * (sin(theta - 2*PI*t) + sin(theta + 2*PI*t))
+import ggplotnim, numericalnim, std / [math, sequtils], arraymancer
+# import std / [math, sequtils]
+# import numericalnim, ggplotnim, ggplotnim/ggplot_vega, benchy, arraymancer
 
-proc thetaDot(a, b: float) = 
-  discard
+echo "Imported everything successfully..."
 
-proc theta(a, b: float) = 
-  discard
+# Define parameters alpha = l/a and gamma = M/m
+# Pack your constants into NumContext
+var ctx = newNumContext[Tensor[float], float]()
+ctx.fValues["mu"] = 1.5
+ctx.fValues["gamma"] = 0.2
 
-# proc f(x: float, ctx: NumContext[float, float]): float =
-#   result = 1 / ((x - 0.3)^2 + 0.01) + 1 / ((x - 0.9)^2 + 0.04) - 6
+# Define second derivatives d^2(phi)/dt^2 and d(theta)/dt
+proc phiDoubleDot(t: float, u: Tensor[float], ctx: NumContext[Tensor[float], float]): float = 
+  let mu = ctx.fvalues["mu"]
+  let gamma = ctx.fvalues["gamma"]
+  # Define expressions
+  let theta = u[0]
+  let phi = u[1]
+  let thetaDot = u[2]
+  let phiDot = u[3]
+  let pigpen = 1.0 / ((1.0 / 3.0) + mu)
+  let snoopy = sin(theta + phi)
+  let charlie = cos(theta + phi)
+  let peppermintPatty = (3 / 2) - mu * charlie^2 * pigpen  # denominator
+  let tapiocaPudding = pigpen * (mu * phiDot^2 * snoopy * charlie + gamma * sin(theta) * charlie)  # numerator 1
+  let schroeder = gamma * thetaDot^2 * snoopy + sin(theta)  # numerator 2
+  result = - (tapiocaPudding + schroeder) / peppermintPatty
 
-# proc F(x: float): float =
-#   result = 10*arctan(10*x-3) + 5*arctan(5*x - 9/2) - 6*x
+proc thetaDoubleDot(t: float, u: Tensor[float], ctx: NumContext[Tensor[float], float]): float =
+  let mu = ctx.fvalues["mu"]
+  let gamma = ctx.fvalues["gamma"]
+  # Define expressions
+  let theta = u[0]
+  let phi = u[1]
+  let thetaDot = u[2]
+  let phiDot = u[3]
+  let pigpen = 1.0 / ((1.0 / 3.0) + mu)
+  let snoopy = sin(theta + phi)
+  let charlie = cos(theta + phi)
+  result = pigpen * (mu * gamma * charlie * phiDoubleDot(t, u, ctx) - mu * gamma * phiDot^2 * snoopy - sin(theta))
 
-# let ctxPlot = newNumContext[float, float]()
-# let xPlot = numericalnim.linspace(0, 1, 1000)
-# let yPlot = xPlot.mapIt(f(it, ctxPlot))
+proc du(t: float, u: Tensor[float], ctx: NumContext[Tensor[float], float]): Tensor[float] =
+  let mu = ctx.fvalues["mu"]
+  let gamma = ctx.fvalues["gamma"]
+  # Define expressions
+  let theta = u[0]
+  let phi = u[1]
+  let thetaDot = u[2]
+  let phiDot = u[3]
+  # Return du as derivative of state vector
+  # result = @[@[thetaDot], @[phiDot], @[thetaDoubleDot(t, u, ctx)], @[phiDoubleDot(t, u, ctx)]].toTensor
+  result = [thetaDot, phiDot, thetaDoubleDot(t, u, ctx), phiDoubleDot(t, u, ctx)].toTensor()
 
-# let dfPlot = toDf(xPlot, yPlot)
-# ggplot(dfPlot, aes("xPlot", "yPlot")) +
+echo "Functions defined successfully..."
+
+let t0 = 0.0
+let tEnd = 10.0
+# let u0 = @[@[0.0], @[1.0], @[2.0], @[3.0]].toTensor                  # Initial angle theta(0)
+let u0 = [0.0, 1.0, 2.0, 3.0].toTensor() 
+let tspan = linspace(t0, tEnd, 100)
+let odeOptions = newODEoptions(tStart = t0)
+
+let (t, u) = solveOde(du, u0, tspan, odeOptions, ctx=ctx, integrator="tsit54")
+# let (t, y) = solveOde(dv, y0, tspan, odeOptions, ctx=ctx, integrator="tsit54")
+echo "Final state vector: ", u[^1][0], ", ", u[^1][1], ", ", u[^1][2], ", ", u[^1][3]
+
+# var df = toDf(t, u)
+# df = df.gather(["y"], key="Class", value="")
+# ggplot(df, aes("t", "y", color="Class")) +
 #   geom_line() +
-#   ggsave("images/humps.png")
+#   ggtitle("Tsit54 Solution") +
+#   ggvega("images/tsit54_solution.html", show = false)
 
-# var a = 0.0
-# var b = 1.0
-# var tol = 1e-6
-# var N = 10000
-# var exactIntegral = F(b) - F(a)
+# # Define the derivative d(theta)/dt
+# # Notice `y` is simply renamed to `theta`, and both type parameters are `float`
+# proc dTheta(t: float, theta: float, ctx: NumContext[float, float]): float =
+#   let alpha = ctx.fValues["alpha"]
+#   let epsilon = ctx.fValues["epsilon"]
+  
+#   # Replace this right-hand side with your actual function f(t, theta)
+#   result = alpha + epsilon * sin(theta - t)
 
-# let trapzError = abs(trapz(f, a, b, N) - exactIntegral)
-# let simpsonError = abs(simpson(f, a, b, N) - exactIntegral)
-# let gaussQuadError = abs(gaussQuad(f, a, b, N) - exactIntegral)
-# let rombergError = abs(romberg(f, a, b, tol=tol) - exactIntegral)
-# let adaptiveSimpsonError = abs(adaptiveSimpson(f, a, b, tol=tol) - exactIntegral)
-# let adaptiveGaussError = abs(adaptiveGauss(f, a, b, tol=tol) - exactIntegral)
+# # Pack your constants into NumContext
+# var ctx = newNumContext[float, float]()
+# ctx.fValues["alpha"] = 1.5
+# ctx.fValues["epsilon"] = 0.2
 
-# echo "Trapz Error:      ", trapzError
-# echo "Simpson Error:    ", simpsonError
-# echo "GaussQuad Error:  ", gaussQuadError
-# echo "Romberg Error:    ", rombergError
-# echo "AdaSimpson Error: ", adaptiveSimpsonError
-# echo "AdaGauss Error:   ", adaptiveGaussError
+# # Set up initial conditions and time span
+# let t0 = 0.0
+# let tEnd = 10.0
+# let theta0 = 0.0                  # Initial angle theta(0)
+# let tspan = linspace(t0, tEnd, 100)
+# let odeOptions = newODEoptions(tStart = t0)
 
-# timeIt "Trapz":
-#   keep trapz(f, a, b, N)
+# # Run the solver, passing `ctx` explicitly
+# let (t, theta) = solveOde(dTheta, theta0, tspan, odeOptions, ctx = ctx, integrator = "tsit54")
 
-# timeIt "Simpson":
-#   keep simpson(f, a, b, N)
+# echo "Final theta: ", theta[^1]
 
-# timeIt "GaussQuad":
-#   keep gaussQuad(f, a, b, N)
 
-# timeIt "Romberg":
-#   keep romberg(f, a, b, tol=tol)
+# # proc thetaDoubleDot(t: float, alpha: float, epsilon: float, theta: float): float =
+# #   -alpha * sin(theta) - epsilon * (sin(theta - 2*PI*t) + sin(theta + 2*PI*t))
 
-# timeIt "AdaSimpson":
-#   keep adaptiveSimpson(f, a, b, tol=tol)
+# # proc theta(t: float, alpha: float, epsilon: float, theta: float): float = 
+# #   let t0 = 0.0
+# #   let tEnd = 10.0
+# #   let thetaDot0 = 0.1 # initial condition
+# #   let theta0: float64 = 0.2
+# #   let tspan = linspace(t0, tEnd, 20)
+# #   let odeOptions = newODEoptions(tStart = t0)
+# #   let (t, thetaDot) = solveOde(dy, y0, tspan, odeOptions, integrator="tsit54")
 
-# timeIt "AdaGauss":
-#   keep adaptiveGauss(f, a, b, tol=tol)
+# # proc theta(a, b: float) = 
+# #   discard
