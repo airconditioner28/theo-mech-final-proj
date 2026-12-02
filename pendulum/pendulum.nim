@@ -12,15 +12,15 @@ let γ = a/l
 # Define second derivatives d^2(phi)/dt^2 and d(theta)/dt
 proc ddotφ(t: float, u: Tensor[float]): float = 
   let (θ, φ, θdot, φdot) = (u[0], u[1], u[2], u[3])
-  result = - (1/(1/3 + μ) * (μ * φdot^2 * sin(θ+φ) * cos(θ+φ) + γ * sin(θ) * cos(θ+φ)) + γ * θdot^2 * sin(θ+φ) + sin(θ)) / # numerator
+  result = - (1/(1/3 + μ) * (μ * φdot^2 * sin(θ+φ) * cos(θ+φ) + (1/2 + μ) * γ * sin(θ) * cos(θ+φ)) + γ * θdot^2 * sin(θ+φ) + μ * γ * sin(φ)) / # numerator
   (3/2 - μ * cos(θ+φ)^2 * 1/(1/3 + μ))  # denominator
 
 proc ddotθ(t: float, u: Tensor[float]): float =
   let (θ, φ, θdot, φdot) = (u[0], u[1], u[2], u[3])
-  result = 1/(1/3 + μ) * (μ * γ * cos(θ+φ) * ddotφ(t, u) - μ * γ * φdot^2 * sin(θ+φ) - sin(θ))
+  result = 1/(1/3 + μ) * (μ * γ * cos(θ+φ) * ddotφ(t, u) - μ * γ * φdot^2 * sin(θ+φ) - (1/2 + μ) * sin(θ))
 
 # derivative of our state vector "u"
-proc du(t: float, u: Tensor[float], ctx: NumContext[Tensor[float], float]): Tensor[float] =
+proc du(t: float, u: Tensor[float], ctx: NumContext[Tensor[float], float]): Tensor[float] = # idk but we need ctx in there for some reason
   result = [u[2], u[3], ddotθ(t, u), ddotφ(t, u)].toTensor() # Return du as derivative of state vector
 
 # Setting up the solveOde function
