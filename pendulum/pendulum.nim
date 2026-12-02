@@ -1,78 +1,64 @@
-echo "Running..."
+import ggplotnim, numericalnim, std / [math, sequtils], arraymancer, ggplotnim/ggplot_vega
 
-import ggplotnim, numericalnim, std / [math, sequtils], arraymancer
-# import std / [math, sequtils]
-# import numericalnim, ggplotnim, ggplotnim/ggplot_vega, benchy, arraymancer
-
-echo "Imported everything successfully..."
-
-# Define parameters alpha = l/a and gamma = M/m
-# Pack your constants into NumContext
-var ctx = newNumContext[Tensor[float], float]()
-ctx.fValues["mu"] = 1.5
-ctx.fValues["gamma"] = 0.2
+# our parameters in SI units
+let g = 9.8
+let M = 3.0
+let m = 2.0
+let a = 1.0
+let l = 5.0
+let μ = M/m
+let γ = a/l
 
 # Define second derivatives d^2(phi)/dt^2 and d(theta)/dt
-proc phiDoubleDot(t: float, u: Tensor[float], ctx: NumContext[Tensor[float], float]): float = 
-  let mu = ctx.fvalues["mu"]
-  let gamma = ctx.fvalues["gamma"]
-  # Define expressions
-  let theta = u[0]
-  let phi = u[1]
-  let thetaDot = u[2]
-  let phiDot = u[3]
-  let pigpen = 1.0 / ((1.0 / 3.0) + mu)
-  let snoopy = sin(theta + phi)
-  let charlie = cos(theta + phi)
-  let peppermintPatty = (3 / 2) - mu * charlie^2 * pigpen  # denominator
-  let tapiocaPudding = pigpen * (mu * phiDot^2 * snoopy * charlie + gamma * sin(theta) * charlie)  # numerator 1
-  let schroeder = gamma * thetaDot^2 * snoopy + sin(theta)  # numerator 2
-  result = - (tapiocaPudding + schroeder) / peppermintPatty
+proc ddotφ(t: float, u: Tensor[float]): float = 
+  let (θ, φ, θdot, φdot) = (u[0], u[1], u[2], u[3])
+  result = - (1/(1/3 + μ) * (μ * φdot^2 * sin(θ+φ) * cos(θ+φ) + γ * sin(θ) * cos(θ+φ)) + γ * θdot^2 * sin(θ+φ) + sin(θ)) / # numerator
+  (3/2 - μ * cos(θ+φ)^2 * 1/(1/3 + μ))  # denominator
 
-proc thetaDoubleDot(t: float, u: Tensor[float], ctx: NumContext[Tensor[float], float]): float =
-  let mu = ctx.fvalues["mu"]
-  let gamma = ctx.fvalues["gamma"]
-  # Define expressions
-  let theta = u[0]
-  let phi = u[1]
-  let thetaDot = u[2]
-  let phiDot = u[3]
-  let pigpen = 1.0 / ((1.0 / 3.0) + mu)
-  let snoopy = sin(theta + phi)
-  let charlie = cos(theta + phi)
-  result = pigpen * (mu * gamma * charlie * phiDoubleDot(t, u, ctx) - mu * gamma * phiDot^2 * snoopy - sin(theta))
+proc ddotθ(t: float, u: Tensor[float]): float =
+  let (θ, φ, θdot, φdot) = (u[0], u[1], u[2], u[3])
+  result = 1/(1/3 + μ) * (μ * γ * cos(θ+φ) * ddotφ(t, u) - μ * γ * φdot^2 * sin(θ+φ) - sin(θ))
 
+# derivative of our state vector "u"
 proc du(t: float, u: Tensor[float], ctx: NumContext[Tensor[float], float]): Tensor[float] =
-  let mu = ctx.fvalues["mu"]
-  let gamma = ctx.fvalues["gamma"]
-  # Define expressions
-  let theta = u[0]
-  let phi = u[1]
-  let thetaDot = u[2]
-  let phiDot = u[3]
-  # Return du as derivative of state vector
-  # result = @[@[thetaDot], @[phiDot], @[thetaDoubleDot(t, u, ctx)], @[phiDoubleDot(t, u, ctx)]].toTensor
-  result = [thetaDot, phiDot, thetaDoubleDot(t, u, ctx), phiDoubleDot(t, u, ctx)].toTensor()
+  result = [u[2], u[3], ddotθ(t, u), ddotφ(t, u)].toTensor() # Return du as derivative of state vector
 
-echo "Functions defined successfully..."
-
+# Setting up the solveOde function
 let t0 = 0.0
 let tEnd = 10.0
-# let u0 = @[@[0.0], @[1.0], @[2.0], @[3.0]].toTensor                  # Initial angle theta(0)
 let u0 = [0.0, 1.0, 2.0, 3.0].toTensor() 
 let tspan = linspace(t0, tEnd, 100)
 let odeOptions = newODEoptions(tStart = t0)
+let (t, u) = solveOde(du, u0, tspan, odeOptions, integrator="tsit54")
 
-let (t, u) = solveOde(du, u0, tspan, odeOptions, ctx=ctx, integrator="tsit54")
-# let (t, y) = solveOde(dv, y0, tspan, odeOptions, ctx=ctx, integrator="tsit54")
 echo "Final state vector: ", u[^1][0], ", ", u[^1][1], ", ", u[^1][2], ", ", u[^1][3]
 
-# var df = toDf(t, u)
-# df = df.gather(["y"], key="Class", value="")
-# ggplot(df, aes("t", "y", color="Class")) +
-#   geom_line() +
-#   ggtitle("Tsit54 Solution") +
-#   ggvega("images/tsit54_solution.html", show = false)
+# u is a seq[Tensor[float]]
+let theta = u.mapIt(it[0])
+let thetadot = u.mapIt(it[1])
+let phi = u.mapIt(it[2])
+let phidot = u.mapIt(it[3])
+
+var df = toDf(t, theta, thetadot, phi, phidot)
+df = df.gather(["theta", "thetadot", "phi", "phidot"], key="Class", value="u")
+
+ggplot(df, aes("t", "u", color="Class")) +
+  geom_line() +
+  ggtitle("Tsit54 Solution") +
+  ggvega("images/tsit54_solution.html", show = false)
+
+proc H(θ, φ, θdot, φdot: float): float =
+  result = 1/6 * m * l^2 * θdot^2 + 1/2 * M * (l^2 * θdot^2 + 3/2 * a^2 * φdot^2 - 2 * l * a * θdot * φdot * cos(θ + φ)) - 
+  1/2 * m * g * l * cos(θ) - M * g * (l * cos(θ) + a * cos(φ))
+
+let Hs = u.mapIt(H(it[0], it[1], it[2], it[3])).toTensor()
+
+var df2 = toDf(t, Hs)
+ggplot(df2, aes("t", "Hs")) +
+  geom_line() +
+  ggtitle("Is this conserved :(") +
+  ggvega("images/hamiltonian.html", show = false)
+
 
 # # Define the derivative d(theta)/dt
 # # Notice `y` is simply renamed to `theta`, and both type parameters are `float`
@@ -101,7 +87,7 @@ echo "Final state vector: ", u[^1][0], ", ", u[^1][1], ", ", u[^1][2], ", ", u[^
 # echo "Final theta: ", theta[^1]
 
 
-# # proc thetaDoubleDot(t: float, alpha: float, epsilon: float, theta: float): float =
+# # proc ddotθ(t: float, alpha: float, epsilon: float, theta: float): float =
 # #   -alpha * sin(theta) - epsilon * (sin(theta - 2*PI*t) + sin(theta + 2*PI*t))
 
 # # proc theta(t: float, alpha: float, epsilon: float, theta: float): float = 
