@@ -12,8 +12,8 @@ let γ = a/l
 # Define second derivatives d^2(phi)/dt^2 and d(theta)/dt
 proc ddotφ(t: float, u: Tensor[float]): float = 
   let (θ, φ, θdot, φdot) = (u[0], u[1], u[2], u[3])
-  result = - (1/(1/3 + μ) * (μ * φdot^2 * sin(θ+φ) * cos(θ+φ) + (1/2 + μ) * γ * sin(θ) * cos(θ+φ)) + γ * θdot^2 * sin(θ+φ) + μ * γ * sin(φ)) / # numerator
-  (3/2 - μ * cos(θ+φ)^2 * 1/(1/3 + μ))  # denominator
+  result = - (1/(1/3 + μ) * cos(θ+φ) * (γ * μ * φdot^2 * sin(θ+φ) + (1/2 + μ) * sin(θ)) + θdot^2 * sin(θ+φ) + sin(φ)) / # numerator
+  (3/2 * γ - μ * γ * cos(θ+φ)^2 * 1/(1/3 + μ))  # denominator
 
 proc ddotθ(t: float, u: Tensor[float]): float =
   let (θ, φ, θdot, φdot) = (u[0], u[1], u[2], u[3])
@@ -27,16 +27,16 @@ proc du(t: float, u: Tensor[float], ctx: NumContext[Tensor[float], float]): Tens
 let t0 = 0.0
 let tEnd = 10.0
 let u0 = [0.0, 1.0, 2.0, 3.0].toTensor() 
-let tspan = linspace(t0, tEnd, 100)
-let odeOptions = newODEoptions(tStart = t0)
+let tspan = linspace(t0, tEnd, 1000)
+let odeOptions = newODEoptions(tStart = t0, dtMax=1e-4, dtMin=1e-8, absTol=1e-10, relTol=1e-10)
 let (t, u) = solveOde(du, u0, tspan, odeOptions, integrator="tsit54")
 
 echo "Final state vector: ", u[^1][0], ", ", u[^1][1], ", ", u[^1][2], ", ", u[^1][3]
 
 # u is a seq[Tensor[float]]
 let theta = u.mapIt(it[0])
-let thetadot = u.mapIt(it[1])
-let phi = u.mapIt(it[2])
+let thetadot = u.mapIt(it[2])
+let phi = u.mapIt(it[1])
 let phidot = u.mapIt(it[3])
 
 var df = toDf(t, theta, thetadot, phi, phidot)
@@ -51,12 +51,14 @@ proc H(θ, φ, θdot, φdot: float): float =
   result = 1/6 * m * l^2 * θdot^2 + 1/2 * M * (l^2 * θdot^2 + 3/2 * a^2 * φdot^2 - 2 * l * a * θdot * φdot * cos(θ + φ)) - 
   1/2 * m * g * l * cos(θ) - M * g * (l * cos(θ) + a * cos(φ))
 
-let Hs = u.mapIt(H(it[0], it[1], it[2], it[3])).toTensor()
+# We need to redimensionalize the angular velocities in rad/units times units/t_c seconds
+let t_c = sqrt(l/g)
+let Hs = u.mapIt(H(it[0], it[1], it[2]/t_c, it[3]/t_c)).toTensor()
 
 var df2 = toDf(t, Hs)
 ggplot(df2, aes("t", "Hs")) +
   geom_line() +
-  ggtitle("Is this conserved :(") +
+  ggtitle("Is this conserved :)") +
   ggvega("images/hamiltonian.html", show = false)
 
 
